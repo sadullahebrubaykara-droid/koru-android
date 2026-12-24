@@ -4,9 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.DisposableEffect
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -249,7 +246,6 @@ private fun AddDocumentDialog(
                 VaultField(purchaseDate, { purchaseDate = it }, "Alış tarihi (GG.AA.YYYY)")
                 VaultField(warrantyEndDate, { warrantyEndDate = it }, "Garanti bitişi (GG.AA.YYYY)")
                 VaultField(note, { note = it }, "Not")
-                val context = LocalContext.current
                 val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
                 var scanMessage by remember { mutableStateOf("Fiş veya faturayı kamerayla tara; metin cihazda okunur.") }
                 DisposableEffect(recognizer) { onDispose { recognizer.close() } }
@@ -265,7 +261,7 @@ private fun AddDocumentDialog(
                                 val extracted = result.text.trim()
                                 if (extracted.isNotBlank()) {
                                     if (title.isBlank()) title = extracted.lineSequence().firstOrNull()?.take(80).orEmpty()
-                                    note = listOf(note, extracted).filter { it.isNotBlank() }.joinToString("\\n")
+                                    note = listOf(note, extracted).filter { it.isNotBlank() }.joinToString("\n")
                                     scanMessage = "Metin okundu. Başlığı ve notu kontrol edip kaydedebilirsin."
                                 } else {
                                     scanMessage = "Metin bulunamadı. Daha net ve aydınlık bir fotoğraf dene."
