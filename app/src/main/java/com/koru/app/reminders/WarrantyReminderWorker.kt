@@ -9,7 +9,6 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
-import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -82,6 +81,12 @@ class WarrantyReminderWorker(
 
             listOf(7, 1, 0).forEach { days ->
                 val trigger = (expiry.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -days) }
+                if (trigger.timeInMillis < now) {
+                    val isExpiryToday = days == 0 &&
+                        trigger.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
+                        trigger.get(Calendar.DAY_OF_YEAR) == Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+                    if (!isExpiryToday) return@forEach
+                }
                 val delay = (trigger.timeInMillis - now).coerceAtLeast(0L)
                 val request = OneTimeWorkRequestBuilder<WarrantyReminderWorker>()
                     .setInitialDelay(delay, TimeUnit.MILLISECONDS)
