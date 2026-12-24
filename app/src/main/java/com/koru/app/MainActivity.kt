@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
@@ -138,6 +139,7 @@ private fun SubscriptionScreen(dao: SubscriptionDao) {
         contract = ActivityResultContracts.RequestPermission()
     ) { }
     var showAdd by remember { mutableStateOf(false) }
+    var editingSubscription by remember { mutableStateOf<SubscriptionEntity?>(null) }
 
     Column(
         Modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp, vertical = 22.dp),
@@ -177,18 +179,23 @@ private fun SubscriptionScreen(dao: SubscriptionDao) {
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(subscriptions, key = { it.id }) { item ->
-                    SubscriptionCard(item) {
-                        WarrantyReminderWorker.cancelSubscription(context, item.id)
-                        scope.launch { dao.delete(item) }
-                    }
+                    SubscriptionCard(
+                        item = item,
+                        onEdit = { editingSubscription = item },
+                        onDelete = {
+                            WarrantyReminderWorker.cancelSubscription(context, item.id)
+                            scope.launch { dao.delete(item) }
+                        }
+                    )
                 }
             }
         }
     }
 
-    if (showAdd) {
+    if (showAdd || editingSubscription != null) {
         AddSubscriptionDialog(
-            onDismiss = { showAdd = false },
+            initial = editingSubscription,
+            onDismiss = { showAdd = false; editingSubscription = null },
             onSave = { name, provider, amount, currency, renewalDate, note ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -196,18 +203,25 @@ private fun SubscriptionScreen(dao: SubscriptionDao) {
                     permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 scope.launch {
-                    val id = dao.insert(
-                        SubscriptionEntity(
-                            name = name.trim(),
-                            provider = provider.trim(),
-                            amount = amount.trim(),
-                            currency = currency.trim().ifBlank { "TRY" },
-                            renewalDate = renewalDate.trim(),
-                            note = note.trim()
-                        )
+                    val current = editingSubscription
+                    val saved = SubscriptionEntity(
+                        id = current?.id ?: 0L,
+                        name = name.trim(),
+                        provider = provider.trim(),
+                        amount = amount.trim(),
+                        currency = currency.trim().ifBlank { "TRY" },
+                        renewalDate = renewalDate.trim(),
+                        note = note.trim(),
+                        createdAt = current?.createdAt ?: System.currentTimeMillis()
                     )
+                    val id = if (current == null) dao.insert(saved) else {
+                        dao.update(saved)
+                        current.id
+                    }
+                    WarrantyReminderWorker.cancelSubscription(context, id)
                     WarrantyReminderWorker.scheduleSubscription(context, id, name.trim(), renewalDate.trim())
                     showAdd = false
+                    editingSubscription = null
                 }
             }
         )
@@ -215,7 +229,11 @@ private fun SubscriptionScreen(dao: SubscriptionDao) {
 }
 
 @Composable
-private fun SubscriptionCard(item: SubscriptionEntity, onDelete: () -> Unit) {
+private fun SubscriptionCard(
+    item: SubscriptionEntity,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().background(Color(0xFF14251D), RoundedCornerShape(17.dp)).padding(15.dp),
         verticalAlignment = Alignment.Top
@@ -227,23 +245,29 @@ private fun SubscriptionCard(item: SubscriptionEntity, onDelete: () -> Unit) {
             Text("Yenileme: ${item.renewalDate}", color = Muted, fontSize = 12.sp)
             if (item.note.isNotBlank()) Text(item.note, color = Muted, fontSize = 12.sp)
         }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "Aboneliği sil", tint = Muted)
+        Column {
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Default.Edit, contentDescription = "Aboneliği düzenle", tint = Mint)
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Aboneliği sil", tint = Muted)
+            }
         }
     }
 }
 
 @Composable
 private fun AddSubscriptionDialog(
+    initial: SubscriptionEntity? = null,
     onDismiss: () -> Unit,
     onSave: (String, String, String, String, String, String) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var provider by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var currency by remember { mutableStateOf("TRY") }
-    var renewalDate by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var provider by remember(initial?.id) { mutableStateOf(initial?.provider.orEmpty()) }
+    var amount by remember(initial?.id) { mutableStateOf(initial?.amount.orEmpty()) }
+    var currency by remember(initial?.id) { mutableStateOf(initial?.currency ?: "TRY") }
+    var renewalDate by remember(initial?.id) { mutableStateOf(initial?.renewalDate.orEmpty()) }
+    var note by remember(initial?.id) { mutableStateOf(initial?.note.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -251,7 +275,7 @@ private fun AddSubscriptionDialog(
         containerColor = Color(0xFF14251D),
         titleContentColor = SoftWhite,
         textContentColor = Muted,
-        title = { Text("Yeni abonelik", fontWeight = FontWeight.Bold) },
+        title = { Text(if (initial == null) "Yeni abonelik" else "Aboneliği düzenle", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 500.dp),
@@ -270,7 +294,7 @@ private fun AddSubscriptionDialog(
             TextButton(
                 enabled = name.isNotBlank() && renewalDate.isNotBlank(),
                 onClick = { onSave(name, provider, amount, currency, renewalDate, note) }
-            ) { Text("Kaydet", color = Mint) }
+            ) { Text(if (initial == null) "Kaydet" else "Güncelle", color = Mint) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Vazgeç", color = Muted) }
