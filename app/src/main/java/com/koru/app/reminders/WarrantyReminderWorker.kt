@@ -144,7 +144,7 @@ class WarrantyReminderWorker(
         }
 
         fun cancel(context: Context, id: Long) {
-            listOf(KIND_WARRANTY to listOf(7, 1, 0), KIND_RETURN to listOf(3, 1, 0), KIND_SUBSCRIPTION to listOf(7, 3, 1, 0)).forEach { (kind, daysList) ->
+            listOf(KIND_WARRANTY to listOf(7, 1, 0), KIND_RETURN to listOf(3, 1, 0)).forEach { (kind, daysList) ->
                 daysList.forEach { days ->
                     WorkManager.getInstance(context).cancelUniqueWork("koru-$kind-$id-$days")
                 }
