@@ -190,8 +190,8 @@ private fun DocumentVaultScreen(dao: DocumentDao) {
     if (showAddDialog) {
         AddDocumentDialog(
             onDismiss = { showAddDialog = false },
-            onSave = { title, category, issuer, purchaseDate, warrantyEndDate, note ->
-                if (warrantyEndDate.isNotBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            onSave = { title, category, issuer, purchaseDate, warrantyEndDate, returnDeadlineDate, note ->
+                if ((warrantyEndDate.isNotBlank() || returnDeadlineDate.isNotBlank()) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -204,11 +204,15 @@ private fun DocumentVaultScreen(dao: DocumentDao) {
                             issuer = issuer.trim(),
                             purchaseDate = purchaseDate.trim(),
                             warrantyEndDate = warrantyEndDate.trim(),
+                            returnDeadlineDate = returnDeadlineDate.trim(),
                             note = note.trim()
                         )
                     )
                     if (warrantyEndDate.isNotBlank()) {
-                        WarrantyReminderWorker.schedule(context, savedId, title.trim(), warrantyEndDate.trim())
+                        WarrantyReminderWorker.scheduleWarranty(context, savedId, title.trim(), warrantyEndDate.trim())
+                    }
+                    if (returnDeadlineDate.isNotBlank()) {
+                        WarrantyReminderWorker.scheduleReturn(context, savedId, title.trim(), returnDeadlineDate.trim())
                     }
                     showAddDialog = false
                 }
@@ -229,6 +233,7 @@ private fun DocumentCard(document: DocumentEntity, onDelete: () -> Unit) {
             if (document.issuer.isNotBlank()) Text("Satıcı / kurum: ${document.issuer}", color = Muted, fontSize = 12.sp)
             if (document.purchaseDate.isNotBlank()) Text("Alış tarihi: ${document.purchaseDate}", color = Muted, fontSize = 12.sp)
             if (document.warrantyEndDate.isNotBlank()) Text("Garanti bitişi: ${document.warrantyEndDate}", color = Muted, fontSize = 12.sp)
+            if (document.returnDeadlineDate.isNotBlank()) Text("İade son tarihi: ${document.returnDeadlineDate}", color = Muted, fontSize = 12.sp)
             if (document.note.isNotBlank()) Text(document.note, color = SoftWhite, fontSize = 12.sp)
         }
         IconButton(onClick = onDelete) {
@@ -240,13 +245,14 @@ private fun DocumentCard(document: DocumentEntity, onDelete: () -> Unit) {
 @Composable
 private fun AddDocumentDialog(
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String, String, String) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Fiş / Fatura") }
     var issuer by remember { mutableStateOf("") }
     var purchaseDate by remember { mutableStateOf("") }
     var warrantyEndDate by remember { mutableStateOf("") }
+    var returnDeadlineDate by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -266,6 +272,7 @@ private fun AddDocumentDialog(
                 VaultField(issuer, { issuer = it }, "Satıcı veya kurum")
                 VaultField(purchaseDate, { purchaseDate = it }, "Alış tarihi (GG.AA.YYYY)")
                 VaultField(warrantyEndDate, { warrantyEndDate = it }, "Garanti bitişi (GG.AA.YYYY)")
+                VaultField(returnDeadlineDate, { returnDeadlineDate = it }, "İade son tarihi (GG.AA.YYYY)")
                 VaultField(note, { note = it }, "Not")
                 val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
                 var scanMessage by remember { mutableStateOf("Fiş veya faturayı kamerayla tara; metin cihazda okunur.") }
@@ -309,7 +316,7 @@ private fun AddDocumentDialog(
         confirmButton = {
             TextButton(
                 enabled = title.isNotBlank(),
-                onClick = { onSave(title, category, issuer, purchaseDate, warrantyEndDate, note) }
+                onClick = { onSave(title, category, issuer, purchaseDate, warrantyEndDate, returnDeadlineDate, note) }
             ) { Text("Kaydet", color = Mint) }
         },
         dismissButton = {
