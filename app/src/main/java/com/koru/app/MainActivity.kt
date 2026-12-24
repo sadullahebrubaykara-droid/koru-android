@@ -39,6 +39,8 @@ import androidx.room.Room
 import com.koru.app.data.DocumentDao
 import com.koru.app.data.DocumentEntity
 import com.koru.app.data.KoruDatabase
+import com.koru.app.data.SubscriptionDao
+import com.koru.app.data.SubscriptionEntity
 import com.koru.app.reminders.WarrantyReminderWorker
 import kotlinx.coroutines.launch
 
@@ -55,12 +57,12 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.rgb(12, 21, 18)
         window.navigationBarColor = android.graphics.Color.rgb(12, 21, 18)
         val database = KoruDatabase.getInstance(applicationContext)
-        setContent { KoruApp(documentDao = database.documentDao()) }
+        setContent { KoruApp(documentDao = database.documentDao(), subscriptionDao = database.subscriptionDao()) }
     }
 }
 
 @Composable
-private fun KoruApp(documentDao: DocumentDao) {
+private fun KoruApp(documentDao: DocumentDao, subscriptionDao: SubscriptionDao) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val titles = listOf("Ana sayfa", "Belgeler", "Koruma", "Profil")
     val icons = listOf(Icons.Default.Home, Icons.Default.Description, Icons.Default.Shield, Icons.Default.Person)
@@ -72,7 +74,7 @@ private fun KoruApp(documentDao: DocumentDao) {
                     when (selectedTab) {
                         0 -> HomeScreen()
                         1 -> DocumentVaultScreen(documentDao)
-                        2 -> PlaceholderScreen("Koruma Merkezi", "Para, hak ve zaman risklerini tek merkezden takip et.")
+                        2 -> SubscriptionScreen(subscriptionDao)
                         else -> PlaceholderScreen("Profil", "Ülke, dil ve güvenlik tercihlerini buradan yönet.")
                     }
                 }
@@ -124,6 +126,156 @@ private fun HomeScreen() {
         Spacer(Modifier.weight(1f))
         Text("KORU ilk sürüm • Yerel belge kaydı etkin", color = Muted, fontSize = 11.sp)
     }
+}
+
+
+@Composable
+private fun SubscriptionScreen(dao: SubscriptionDao) {
+    val subscriptions by dao.observeAll().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+    var showAdd by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("KORU / PARA KORUMA", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Abonelik Takibi", color = SoftWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Yenileme tarihlerini ve ödemeleri takip et.", color = Muted, fontSize = 13.sp)
+            }
+            FilledTonalButton(
+                onClick = { showAdd = true },
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel, contentColor = Mint)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(5.dp))
+                Text("Ekle")
+            }
+        }
+        if (subscriptions.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 24.dp).background(Color(0xFF14251D), RoundedCornerShape(20.dp)).padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Icon(Icons.Default.Shield, contentDescription = null, tint = Mint, modifier = Modifier.size(36.dp))
+                Text("Henüz abonelik kaydı yok", color = SoftWhite, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text("Dijital servis, üyelik veya düzenli ödemenin yenileme tarihini ekle.", color = Muted, fontSize = 13.sp)
+                Text("KORU yenilemeden 7, 3 ve 1 gün önce; yenileme gününde hatırlatır.", color = Muted, fontSize = 11.sp)
+            }
+        } else {
+            Text("${subscriptions.size} abonelik", color = Muted, fontSize = 12.sp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(subscriptions, key = { it.id }) { item ->
+                    SubscriptionCard(item) {
+                        WarrantyReminderWorker.cancelSubscription(context, item.id)
+                        scope.launch { dao.delete(item) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        AddSubscriptionDialog(
+            onDismiss = { showAdd = false },
+            onSave = { name, provider, amount, currency, renewalDate, note ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                scope.launch {
+                    val id = dao.insert(
+                        SubscriptionEntity(
+                            name = name.trim(),
+                            provider = provider.trim(),
+                            amount = amount.trim(),
+                            currency = currency.trim().ifBlank { "TRY" },
+                            renewalDate = renewalDate.trim(),
+                            note = note.trim()
+                        )
+                    )
+                    WarrantyReminderWorker.scheduleSubscription(context, id, name.trim(), renewalDate.trim())
+                    showAdd = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionCard(item: SubscriptionEntity, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF14251D), RoundedCornerShape(17.dp)).padding(15.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(item.name, color = SoftWhite, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            if (item.provider.isNotBlank()) Text(item.provider, color = Mint, fontSize = 12.sp)
+            if (item.amount.isNotBlank()) Text("Tutar: ${item.amount} ${item.currency}", color = SoftWhite, fontSize = 13.sp)
+            Text("Yenileme: ${item.renewalDate}", color = Muted, fontSize = 12.sp)
+            if (item.note.isNotBlank()) Text(item.note, color = Muted, fontSize = 12.sp)
+        }
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Default.Delete, contentDescription = "Aboneliği sil", tint = Muted)
+        }
+    }
+}
+
+@Composable
+private fun AddSubscriptionDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var currency by remember { mutableStateOf("TRY") }
+    var renewalDate by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        containerColor = Color(0xFF14251D),
+        titleContentColor = SoftWhite,
+        textContentColor = Muted,
+        title = { Text("Yeni abonelik", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 500.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                VaultField(name, { name = it }, "Abonelik adı *")
+                VaultField(provider, { provider = it }, "Sağlayıcı (isteğe bağlı)")
+                VaultField(amount, { amount = it }, "Tutar")
+                VaultField(currency, { currency = it.uppercase() }, "Para birimi (TRY, USD, EUR)")
+                VaultField(renewalDate, { renewalDate = it }, "Yenileme tarihi (GG.AA.YYYY) *")
+                VaultField(note, { note = it }, "Not")
+                Text("Hatırlatmalar: yenilemeden 7, 3 ve 1 gün önce; ayrıca yenileme günü.", color = Muted, fontSize = 11.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && renewalDate.isNotBlank(),
+                onClick = { onSave(name, provider, amount, currency, renewalDate, note) }
+            ) { Text("Kaydet", color = Mint) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Vazgeç", color = Muted) }
+        }
+    )
 }
 
 @Composable
