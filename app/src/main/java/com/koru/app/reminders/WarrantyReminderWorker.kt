@@ -33,22 +33,31 @@ class WarrantyReminderWorker(
         val days = inputData.getInt(KEY_DAYS, 0)
         val kind = inputData.getString(KEY_KIND) ?: KIND_WARRANTY
         val isReturn = kind == KIND_RETURN
+        val isSubscription = kind == KIND_SUBSCRIPTION
         val channelId = "koru_deadline_reminders"
 
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(channelId, "KORU tarih hatırlatmaları", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Garanti ve iade son tarihleri için hatırlatmalar"
+                    description = "Garanti, iade ve abonelik yenileme tarihleri için hatırlatmalar"
                 }
             )
         }
 
-        val eventName = if (isReturn) "İade süresi" else "Garanti süresi"
-        val message = when (days) {
-            7 -> "$eventName bitimine 7 gün kaldı."
-            3 -> "$eventName bitimine 3 gün kaldı."
-            1 -> "$eventName yarın sona eriyor."
+        val eventName = when {
+            isSubscription -> "Abonelik yenilemesi"
+            isReturn -> "İade süresi"
+            else -> "Garanti süresi"
+        }
+        val message = when {
+            isSubscription && days == 7 -> "Aboneliğin 7 gün sonra yenilenecek."
+            isSubscription && days == 3 -> "Aboneliğin 3 gün sonra yenilenecek."
+            isSubscription && days == 1 -> "Aboneliğin yarın yenilenecek."
+            isSubscription -> "Aboneliğin bugün yenileniyor."
+            days == 7 -> "$eventName bitimine 7 gün kaldı."
+            days == 3 -> "$eventName bitimine 3 gün kaldı."
+            days == 1 -> "$eventName yarın sona eriyor."
             else -> "$eventName bugün sona eriyor."
         }
         val notification = NotificationCompat.Builder(applicationContext, channelId)
@@ -60,7 +69,7 @@ class WarrantyReminderWorker(
             .setAutoCancel(true)
             .build()
         val id = inputData.getLong(KEY_ID, 0L)
-        manager.notify(((id % 100000).toInt() * 10) + days + if (isReturn) 1000000 else 0, notification)
+        manager.notify(((id % 100000).toInt() * 10) + days + when { isReturn -> 1000000; isSubscription -> 2000000; else -> 0 }, notification)
         return Result.success()
     }
 
@@ -71,6 +80,7 @@ class WarrantyReminderWorker(
         private const val KEY_KIND = "deadline_kind"
         private const val KIND_WARRANTY = "warranty"
         private const val KIND_RETURN = "return"
+        private const val KIND_SUBSCRIPTION = "subscription"
 
         fun scheduleWarranty(context: Context, id: Long, title: String, date: String) {
             schedule(context, id, title, date, KIND_WARRANTY, listOf(7, 1, 0))
@@ -78,6 +88,16 @@ class WarrantyReminderWorker(
 
         fun scheduleReturn(context: Context, id: Long, title: String, date: String) {
             schedule(context, id, title, date, KIND_RETURN, listOf(3, 1, 0))
+        }
+
+        fun scheduleSubscription(context: Context, id: Long, title: String, date: String) {
+            schedule(context, id, title, date, KIND_SUBSCRIPTION, listOf(7, 3, 1, 0))
+        }
+
+        fun cancelSubscription(context: Context, id: Long) {
+            listOf(7, 3, 1, 0).forEach { days ->
+                WorkManager.getInstance(context).cancelUniqueWork("koru-$KIND_SUBSCRIPTION-$id-$days")
+            }
         }
 
         private fun schedule(
@@ -124,7 +144,7 @@ class WarrantyReminderWorker(
         }
 
         fun cancel(context: Context, id: Long) {
-            listOf(KIND_WARRANTY to listOf(7, 1, 0), KIND_RETURN to listOf(3, 1, 0)).forEach { (kind, daysList) ->
+            listOf(KIND_WARRANTY to listOf(7, 1, 0), KIND_RETURN to listOf(3, 1, 0), KIND_SUBSCRIPTION to listOf(7, 3, 1, 0)).forEach { (kind, daysList) ->
                 daysList.forEach { days ->
                     WorkManager.getInstance(context).cancelUniqueWork("koru-$kind-$id-$days")
                 }
