@@ -5,8 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -19,6 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.room.Room
+import com.koru.app.data.DocumentDao
+import com.koru.app.data.DocumentEntity
+import com.koru.app.data.KoruDatabase
+import kotlinx.coroutines.launch
 
 private val Night = Color(0xFF0C1512)
 private val Panel = Color(0xFF173B2D)
@@ -32,12 +42,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.rgb(12, 21, 18)
         window.navigationBarColor = android.graphics.Color.rgb(12, 21, 18)
-        setContent { KoruApp() }
+        val database = KoruDatabase.getInstance(applicationContext)
+        setContent { KoruApp(documentDao = database.documentDao()) }
     }
 }
 
 @Composable
-private fun KoruApp() {
+private fun KoruApp(documentDao: DocumentDao) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val titles = listOf("Ana sayfa", "Belgeler", "Koruma", "Profil")
     val icons = listOf(Icons.Default.Home, Icons.Default.Description, Icons.Default.Shield, Icons.Default.Person)
@@ -48,7 +59,7 @@ private fun KoruApp() {
                 Box(Modifier.weight(1f)) {
                     when (selectedTab) {
                         0 -> HomeScreen()
-                        1 -> PlaceholderScreen("Belge Kasası", "Fişlerini, faturalarını ve garantilerini tek yerde güvenle takip et.")
+                        1 -> DocumentVaultScreen(documentDao)
                         2 -> PlaceholderScreen("Koruma Merkezi", "Para, hak ve zaman risklerini tek merkezden takip et.")
                         else -> PlaceholderScreen("Profil", "Ülke, dil ve güvenlik tercihlerini buradan yönet.")
                     }
@@ -99,8 +110,169 @@ private fun HomeScreen() {
             QuickTile("Zaman", "Son tarihler", Modifier.weight(1f))
         }
         Spacer(Modifier.weight(1f))
-        Text("İlk sürüm önizlemesi • İşlemler henüz etkin değil", color = Muted, fontSize = 11.sp)
+        Text("KORU ilk sürüm • Yerel belge kaydı etkin", color = Muted, fontSize = 11.sp)
     }
+}
+
+@Composable
+private fun DocumentVaultScreen(dao: DocumentDao) {
+    val documents by dao.observeAll().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().background(Night).padding(horizontal = 20.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("KORU / BELGELER", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Belge Kasası", color = SoftWhite, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Fiş, fatura ve garanti kayıtlarını yönet.", color = Muted, fontSize = 13.sp)
+            }
+            FilledTonalButton(
+                onClick = { showAddDialog = true },
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Panel, contentColor = Mint)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(5.dp))
+                Text("Ekle")
+            }
+        }
+
+        if (documents.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 28.dp).background(Color(0xFF14251D), RoundedCornerShape(20.dp)).padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Description, contentDescription = null, tint = Mint, modifier = Modifier.size(38.dp))
+                Text("Henüz belge kaydı yok", color = SoftWhite, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text("İlk fişini, faturanın bilgilerini veya garanti kaydını ekleyerek başla.", color = Muted, fontSize = 13.sp)
+                Text("Bu sürüm belge bilgilerini cihazında saklar; dosya/fotoğraf ekleme henüz yoktur.", color = Muted, fontSize = 11.sp)
+            }
+        } else {
+            Text("${documents.size} kayıt", color = Muted, fontSize = 12.sp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(documents, key = { it.id }) { document ->
+                    DocumentCard(
+                        document = document,
+                        onDelete = { scope.launch { dao.delete(document) } }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AddDocumentDialog(
+            onDismiss = { showAddDialog = false },
+            onSave = { title, category, issuer, purchaseDate, warrantyEndDate, note ->
+                scope.launch {
+                    dao.insert(
+                        DocumentEntity(
+                            title = title.trim(),
+                            category = category.trim().ifBlank { "Diğer" },
+                            issuer = issuer.trim(),
+                            purchaseDate = purchaseDate.trim(),
+                            warrantyEndDate = warrantyEndDate.trim(),
+                            note = note.trim()
+                        )
+                    )
+                    showAddDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DocumentCard(document: DocumentEntity, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF14251D), RoundedCornerShape(17.dp)).padding(15.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(document.title, color = SoftWhite, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(document.category, color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            if (document.issuer.isNotBlank()) Text("Satıcı / kurum: ${document.issuer}", color = Muted, fontSize = 12.sp)
+            if (document.purchaseDate.isNotBlank()) Text("Alış tarihi: ${document.purchaseDate}", color = Muted, fontSize = 12.sp)
+            if (document.warrantyEndDate.isNotBlank()) Text("Garanti bitişi: ${document.warrantyEndDate}", color = Muted, fontSize = 12.sp)
+            if (document.note.isNotBlank()) Text(document.note, color = SoftWhite, fontSize = 12.sp)
+        }
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Default.Delete, contentDescription = "Belge kaydını sil", tint = Muted)
+        }
+    }
+}
+
+@Composable
+private fun AddDocumentDialog(
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("Fiş / Fatura") }
+    var issuer by remember { mutableStateOf("") }
+    var purchaseDate by remember { mutableStateOf("") }
+    var warrantyEndDate by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        containerColor = Color(0xFF14251D),
+        titleContentColor = SoftWhite,
+        textContentColor = Muted,
+        title = { Text("Yeni belge kaydı", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                VaultField(title, { title = it }, "Belge / ürün adı *")
+                VaultField(category, { category = it }, "Tür (Fiş, Fatura, Garanti...)")
+                VaultField(issuer, { issuer = it }, "Satıcı veya kurum")
+                VaultField(purchaseDate, { purchaseDate = it }, "Alış tarihi (GG.AA.YYYY)")
+                VaultField(warrantyEndDate, { warrantyEndDate = it }, "Garanti bitişi (GG.AA.YYYY)")
+                VaultField(note, { note = it }, "Not")
+                Text("Şimdilik yalnızca kayıt bilgileri saklanır. Fotoğraf veya PDF ekleme sonraki aşamada gelecek.", color = Muted, fontSize = 11.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = title.isNotBlank(),
+                onClick = { onSave(title, category, issuer, purchaseDate, warrantyEndDate, note) }
+            ) { Text("Kaydet", color = Mint) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Vazgeç", color = Muted) }
+        }
+    )
+}
+
+@Composable
+private fun VaultField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(placeholder, fontSize = 12.sp) },
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = SoftWhite,
+            unfocusedTextColor = SoftWhite,
+            focusedBorderColor = Mint,
+            unfocusedBorderColor = Color(0xFF456354),
+            cursorColor = Mint,
+            focusedPlaceholderColor = Muted,
+            unfocusedPlaceholderColor = Muted
+        )
+    )
 }
 
 @Composable
