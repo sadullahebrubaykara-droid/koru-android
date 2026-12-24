@@ -11,6 +11,7 @@ data class DocumentEntity(
     val issuer: String,
     val purchaseDate: String,
     val warrantyEndDate: String,
+    val returnDeadlineDate: String = "",
     val note: String,
     val createdAt: Long = System.currentTimeMillis()
 )
