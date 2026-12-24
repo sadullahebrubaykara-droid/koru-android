@@ -2,6 +2,15 @@ package com.koru.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.DisposableEffect
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -240,6 +249,43 @@ private fun AddDocumentDialog(
                 VaultField(purchaseDate, { purchaseDate = it }, "Alış tarihi (GG.AA.YYYY)")
                 VaultField(warrantyEndDate, { warrantyEndDate = it }, "Garanti bitişi (GG.AA.YYYY)")
                 VaultField(note, { note = it }, "Not")
+                val context = LocalContext.current
+                val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+                var scanMessage by remember { mutableStateOf("Fiş veya faturayı kamerayla tara; metin cihazda okunur.") }
+                DisposableEffect(recognizer) { onDispose { recognizer.close() } }
+                val cameraLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.TakePicturePreview()
+                ) { bitmap ->
+                    if (bitmap == null) {
+                        scanMessage = "Fotoğraf alınamadı. Tekrar deneyebilirsin."
+                    } else {
+                        scanMessage = "Belge okunuyor..."
+                        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+                            .addOnSuccessListener { result ->
+                                val extracted = result.text.trim()
+                                if (extracted.isNotBlank()) {
+                                    if (title.isBlank()) title = extracted.lineSequence().firstOrNull()?.take(80).orEmpty()
+                                    note = listOf(note, extracted).filter { it.isNotBlank() }.joinToString("\\n")
+                                    scanMessage = "Metin okundu. Başlığı ve notu kontrol edip kaydedebilirsin."
+                                } else {
+                                    scanMessage = "Metin bulunamadı. Daha net ve aydınlık bir fotoğraf dene."
+                                }
+                            }
+                            .addOnFailureListener {
+                                scanMessage = "Metin okunamadı. Tekrar deneyebilirsin."
+                            }
+                    }
+                }
+                OutlinedButton(
+                    onClick = { cameraLauncher.launch(null) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Mint)
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kamerayla fiş / fatura tara")
+                }
+                Text(scanMessage, color = Muted, fontSize = 11.sp)
                 Text("Şimdilik yalnızca kayıt bilgileri saklanır. Fotoğraf veya PDF ekleme sonraki aşamada gelecek.", color = Muted, fontSize = 11.sp)
             }
         },
