@@ -14,6 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 )
 abstract class KoruDatabase : RoomDatabase() {
     abstract fun documentDao(): DocumentDao
+    abstract fun subscriptionDao(): SubscriptionDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
