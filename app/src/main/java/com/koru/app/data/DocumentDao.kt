@@ -13,7 +13,7 @@ interface DocumentDao {
     fun observeAll(): Flow<List<DocumentEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(document: DocumentEntity)
+    suspend fun insert(document: DocumentEntity): Long
 
     @Delete
     suspend fun delete(document: DocumentEntity)
