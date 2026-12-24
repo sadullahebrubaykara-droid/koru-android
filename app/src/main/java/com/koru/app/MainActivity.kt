@@ -1,6 +1,9 @@
 package com.koru.app
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.CameraAlt
@@ -9,6 +12,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +39,7 @@ import androidx.room.Room
 import com.koru.app.data.DocumentDao
 import com.koru.app.data.DocumentEntity
 import com.koru.app.data.KoruDatabase
+import com.koru.app.reminders.WarrantyReminderWorker
 import kotlinx.coroutines.launch
 
 private val Night = Color(0xFF0C1512)
@@ -124,6 +130,10 @@ private fun HomeScreen() {
 private fun DocumentVaultScreen(dao: DocumentDao) {
     val documents by dao.observeAll().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val notificationPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
     var showAddDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -167,7 +177,10 @@ private fun DocumentVaultScreen(dao: DocumentDao) {
                 items(documents, key = { it.id }) { document ->
                     DocumentCard(
                         document = document,
-                        onDelete = { scope.launch { dao.delete(document) } }
+                        onDelete = {
+                            WarrantyReminderWorker.cancel(context, document.id)
+                            scope.launch { dao.delete(document) }
+                        }
                     )
                 }
             }
@@ -178,8 +191,13 @@ private fun DocumentVaultScreen(dao: DocumentDao) {
         AddDocumentDialog(
             onDismiss = { showAddDialog = false },
             onSave = { title, category, issuer, purchaseDate, warrantyEndDate, note ->
+                if (warrantyEndDate.isNotBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
                 scope.launch {
-                    dao.insert(
+                    val savedId = dao.insert(
                         DocumentEntity(
                             title = title.trim(),
                             category = category.trim().ifBlank { "Diğer" },
@@ -189,6 +207,9 @@ private fun DocumentVaultScreen(dao: DocumentDao) {
                             note = note.trim()
                         )
                     )
+                    if (warrantyEndDate.isNotBlank()) {
+                        WarrantyReminderWorker.schedule(context, savedId, title.trim(), warrantyEndDate.trim())
+                    }
                     showAddDialog = false
                 }
             }
